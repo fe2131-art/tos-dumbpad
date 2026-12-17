@@ -1,0 +1,85 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # DumbPad: a stupid simple, collaborative notepad with
+    # auto-save, Markdown preview, fuzzy search and dark mode.
+    # Packaged unmodified from the official dumbwareio/dumbpad
+    # Docker Hub image, version-pinned to the 1.0.5 tag for
+    # amd64 and arm64 (GitHub tag 1.0.5; Docker Hub last push
+    # 2025-12-31, manifest digest
+    # sha256:495a109141c28d990fedb9ed06e2d68db08a898b493479cdb12132d90f99d708,
+    # amd64 61,635,343 B / arm64 62,610,572 B), not latest.
+    # DumbPad is GPL-3.0 licensed (see upstream-LICENSE.txt).
+    # One container, one published port: only the web UI (3000
+    # inside the container) is published, at <NAS>:19512. No
+    # external database: notes live as notepads.json and .txt
+    # files under /app/data. The Dockerfile already runs as
+    # USER node (uid 1000) and chowns /app/data to node:node,
+    # so user 1000:1000 matches the image's own default.
+    image: dumbwareio/dumbpad:1.0.5
+    container_name: __APP_ID__
+    restart: unless-stopped
+    environment:
+      # NODE_ENV=production is also set in the image itself
+      # (Dockerfile ENV); restated here so the runtime mode is
+      # explicit and not a silent default.
+      - NODE_ENV=production
+      # DUMBPAD_PIN is deliberately NOT set: upstream default is
+      # no PIN (no auth). Setting a 4-10 digit PIN here would
+      # enable PIN login (/login, constant-time comparison, 5
+      # failed attempts lock PIN entry for 15 minutes by
+      # default). No literal secret is baked into this file
+      # (F10): the PIN is empty unless the installer sets one.
+      # BASE_URL and ALLOWED_ORIGINS are left at their upstream
+      # defaults (http://localhost:3000 and *, i.e. all origins
+      # allowed in scripts/cors.js), so the app is reachable
+      # from the NAS address; BASE_URL is only used for CORS
+      # options and the secure-cookie flag. The live boot check
+      # must confirm the UI loads via the NAS address and that
+      # same-origin WebSocket collaboration works; if the
+      # origin check ever returns 403, set BASE_URL and
+      # ALLOWED_ORIGINS to the NAS address instead.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/app/data
+    ports:
+      - "19512:3000"
+    # user: "1000:1000" matches the image's own default: the
+    # Dockerfile creates /app/data, chowns it to node:node and
+    # switches to USER node (uid 1000 in node:22-alpine), and
+    # the upstream README troubleshooting section states the
+    # data directory must be owned by UID 1000 (issues #74 /
+    # #79). No privileged mode, host networking, device access
+    # or group_add is needed. This non-root user is disclosed
+    # in the .lang in all 26 languages and in the submission
+    # Remarks. (Live boot check must still confirm the app
+    # starts and writes as uid 1000 with the TOS data folder
+    # mounted, e.g. via the chroot harness.)
+    user: "1000:1000"
+    # No entrypoint override: the image has no entrypoint
+    # script (CMD is npm start) and there are no credentials
+    # to generate and no database to initialise.
+    # Healthcheck: GET /health on the web UI via Node's
+    # built-in http module, 200 means healthy. The endpoint
+    # exists in the upstream source (server.js: app.get
+    # ('/health') returns {"status":"ok"}). The image is
+    # node:22-alpine and ships no curl or wget for probing, so
+    # a curl probe would fail; Node is already there, so the
+    # probe uses it (same idiom as jotty's /api/health probe).
+    # CONDITIONAL: the live boot check must confirm that
+    # /health answers 200 without authentication once the
+    # server is up as uid 1000, and that start_period 60s is
+    # enough for the first boot. If the probe cannot be made
+    # to work, drop the healthcheck and declare a
+    # healthcheck_exemption in the AppSpec instead.
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 19512
+    protocol: http
